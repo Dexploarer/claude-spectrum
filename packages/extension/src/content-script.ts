@@ -18,6 +18,8 @@ interface PublicState {
   blocked: boolean;
   bypassActive: boolean;
   suggestions?: PromptSuggestion[];
+  questions?: string[];
+  lastPrompt?: string;
   sessionId?: string;
 }
 
@@ -26,6 +28,7 @@ let lastKnownState: PublicState | null = null;
 let shouldBeBlocked = false;
 let blockedDomains: string[] = [];
 let toastDismissed = false;
+let currentSessionId: string | null = null;
 
 // Load domains from storage
 function loadDomains(): Promise<string[]> {
@@ -121,10 +124,20 @@ function createModal(): void {
     });
   }
 
+  // Add questions container placeholder
+  const questionsContainer = document.createElement("div");
+  questionsContainer.id = "questions-container";
+  shadow.appendChild(questionsContainer);
+
   // Add suggestions container placeholder
   const suggestionsContainer = document.createElement("div");
   suggestionsContainer.id = "suggestions-container";
   shadow.appendChild(suggestionsContainer);
+
+  // Add custom prompt container
+  const customPromptContainer = document.createElement("div");
+  customPromptContainer.id = "custom-prompt-container";
+  shadow.appendChild(customPromptContainer);
 
   // Mount to documentElement (html) instead of body - more resilient to React hydration
   document.documentElement.appendChild(container);
@@ -232,12 +245,168 @@ function renderSuggestions(
     });
 
     btn.addEventListener("click", () => {
-      // Send selected prompt to service worker
+      // Populate the custom input field with suggestion
+      if ((window as any).__populatePromptInput) {
+        (window as any).__populatePromptInput(suggestion.text);
+      }
+    });
+
+    container.appendChild(btn);
+  });
+}
+
+function renderQuestions(questions: string[]): void {
+  const shadow = getShadow();
+  if (!shadow) return;
+
+  const container = shadow.getElementById("questions-container");
+  if (!container) return;
+
+  // Clear previous content
+  container.innerHTML = "";
+
+  if (!questions || questions.length === 0) {
+    return;
+  }
+
+  container.style.cssText = "margin-bottom:24px;";
+
+  const title = document.createElement("div");
+  title.style.cssText =
+    "color:#888;font-size:12px;text-transform:uppercase;letter-spacing:0.5px;margin-bottom:12px;font-weight:600;";
+  title.textContent = "Claude asked:";
+  container.appendChild(title);
+
+  questions.forEach((question) => {
+    const card = document.createElement("div");
+    card.style.cssText =
+      "background:#2a2a2a;border:1px solid #444;border-radius:8px;padding:12px 16px;margin-bottom:8px;color:#bbb;font-size:13px;line-height:1.5;";
+    card.textContent = question;
+    container.appendChild(card);
+  });
+}
+
+function buildT3ChatPrompt(
+  lastPrompt: string | undefined,
+  questions: string[] | undefined
+): string {
+  let prompt = `You are helping a developer get clarity on a Claude Code task.
+
+App Context: Claude Blocker - A productivity tool that blocks distracting websites when Claude Code is not actively working
+
+Current Task:
+${lastPrompt || "No task information available"}`;
+
+  if (questions && questions.length > 0) {
+    prompt += "\n\nClaude Asked:\n";
+    questions.forEach((q) => {
+      prompt += `• ${q}\n`;
+    });
+  }
+
+  prompt +=
+    "\n\nPlease help me gain clarity on the next steps and best approach.";
+
+  return prompt;
+}
+
+function openT3Chat(
+  lastPrompt: string | undefined,
+  questions: string[] | undefined
+): void {
+  const prompt = buildT3ChatPrompt(lastPrompt, questions);
+  const encodedPrompt = encodeURIComponent(prompt);
+  const url = `https://t3.chat/?prompt=${encodedPrompt}`;
+  window.open(url, "_blank");
+}
+
+function renderCustomPromptInput(): void {
+  const shadow = getShadow();
+  if (!shadow) return;
+
+  const container = shadow.getElementById("custom-prompt-container");
+  if (!container) return;
+
+  container.style.cssText = "margin-top:24px;";
+
+  const label = document.createElement("div");
+  label.style.cssText =
+    "color:#888;font-size:12px;text-transform:uppercase;letter-spacing:0.5px;margin-bottom:8px;font-weight:600;";
+  label.textContent = "Or enter custom prompt:";
+  container.appendChild(label);
+
+  const wrapper = document.createElement("div");
+  wrapper.style.cssText = "position:relative;";
+
+  const input = document.createElement("textarea");
+  input.id = "custom-prompt-input";
+  input.placeholder = "Type your own prompt here...";
+  input.style.cssText =
+    "width:100%;padding:10px 12px;background:#2a2a2a;border:1px solid #444;border-radius:8px;color:#aaa;font-family:Arial,Helvetica,sans-serif;font-size:13px;line-height:1.4;resize:none;height:80px;box-sizing:border-box;";
+  input.maxLength = 500;
+
+  const counter = document.createElement("div");
+  counter.id = "char-counter";
+  counter.style.cssText =
+    "position:absolute;bottom:8px;right:12px;color:#666;font-size:11px;";
+  counter.textContent = "0/500";
+
+  // Update counter as user types
+  input.addEventListener("input", () => {
+    const len = input.value.length;
+    counter.textContent = `${len}/500`;
+    // Color change based on usage
+    if (len > 400) {
+      counter.style.color = "#ff6b6b";
+    } else if (len > 250) {
+      counter.style.color = "#ffa94d";
+    } else {
+      counter.style.color = "#666";
+    }
+  });
+
+  // Populate input when suggestion is clicked
+  (window as any).__populatePromptInput = (text: string) => {
+    input.value = text;
+    const event = new Event("input", { bubbles: true });
+    input.dispatchEvent(event);
+    input.focus();
+  };
+
+  wrapper.appendChild(input);
+  wrapper.appendChild(counter);
+  container.appendChild(wrapper);
+
+  const submitBtn = document.createElement("button");
+  submitBtn.id = "start-working-btn";
+  submitBtn.textContent = "Start Working";
+  submitBtn.style.cssText =
+    "all:initial;width:100%;margin-top:12px;padding:12px 24px;background:#333;border:1px solid #444;border-radius:8px;color:#aaa;font-family:Arial,Helvetica,sans-serif;font-size:13px;cursor:pointer;transition:all 0.2s;font-weight:600;";
+
+  submitBtn.addEventListener("mouseenter", () => {
+    submitBtn.style.background = "#444";
+    submitBtn.style.borderColor = "#555";
+    submitBtn.style.color = "#fff";
+  });
+
+  submitBtn.addEventListener("mouseleave", () => {
+    submitBtn.style.background = "#333";
+    submitBtn.style.borderColor = "#444";
+    submitBtn.style.color = "#aaa";
+  });
+
+  submitBtn.addEventListener("click", () => {
+    const customPrompt = input.value.trim();
+    if (!customPrompt) {
+      return;
+    }
+
+    if (currentSessionId) {
       chrome.runtime.sendMessage(
         {
           type: "PROMPT_SELECTED",
-          sessionId,
-          prompt: suggestion.text,
+          sessionId: currentSessionId,
+          prompt: customPrompt,
         },
         (response) => {
           if (response?.success) {
@@ -245,10 +414,34 @@ function renderSuggestions(
           }
         }
       );
-    });
-
-    container.appendChild(btn);
+    }
   });
+
+  container.appendChild(submitBtn);
+
+  // Add T3 Chat clarity link
+  const clarityLink = document.createElement("a");
+  clarityLink.href = "#";
+  clarityLink.style.cssText =
+    "display:block;text-align:center;margin-top:16px;color:#666;font-size:12px;text-decoration:none;transition:color 0.2s;cursor:pointer;";
+  clarityLink.textContent = "Get clarity with T3 Chat";
+
+  clarityLink.addEventListener("mouseenter", () => {
+    clarityLink.style.color = "#aaa";
+  });
+
+  clarityLink.addEventListener("mouseleave", () => {
+    clarityLink.style.color = "#666";
+  });
+
+  clarityLink.addEventListener("click", (e) => {
+    e.preventDefault();
+    if (lastKnownState) {
+      openT3Chat(lastKnownState.lastPrompt, lastKnownState.questions);
+    }
+  });
+
+  container.appendChild(clarityLink);
 }
 
 function renderState(state: PublicState): void {
@@ -278,6 +471,17 @@ function renderState(state: PublicState): void {
     hint.textContent = state.suggestions && state.suggestions.length > 0
       ? "Select a suggestion or type a new prompt in Claude Code"
       : "Type a prompt in Claude Code to unblock";
+  }
+
+  // Render questions if any were asked
+  if (state.questions && state.questions.length > 0) {
+    renderQuestions(state.questions);
+  }
+
+  // Always render custom prompt input
+  if (state.sessionId) {
+    currentSessionId = state.sessionId;
+    renderCustomPromptInput();
   }
 
   // Render suggestions if available

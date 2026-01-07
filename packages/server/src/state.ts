@@ -1,6 +1,7 @@
 import type { Session, HookPayload, ServerMessage } from "./types.js";
 import { SESSION_TIMEOUT_MS, USER_INPUT_TOOLS } from "./types.js";
 import { generateSuggestions } from "./suggestions.js";
+import { detectQuestions } from "./questions.js";
 
 type StateChangeCallback = (message: ServerMessage) => void;
 
@@ -26,7 +27,7 @@ class SessionState {
   private broadcast(): void {
     const message = this.getStateMessage();
     
-    // Try to generate suggestions if there's a recently idle session with history
+    // Try to generate suggestions and include questions if there's a recently idle session with history
     // This is purely additive - if suggestions fail to generate, the normal state is still broadcast
     let messageToSend = message;
     
@@ -40,13 +41,26 @@ class SessionState {
             session.lastOutput
           );
           
-          if (suggestions.length > 0) {
-            messageToSend = {
+          if (suggestions.length > 0 || session.lastQuestions) {
+            const stateUpdate: any = {
               ...message,
-              suggestions,
               sessionId,
-            } as ServerMessage;
-            // Only send suggestions for one session per broadcast
+            };
+            
+            if (suggestions.length > 0) {
+              stateUpdate.suggestions = suggestions;
+            }
+            
+            if (session.lastQuestions && session.lastQuestions.length > 0) {
+              stateUpdate.questions = session.lastQuestions;
+            }
+            
+            if (session.lastPrompt) {
+              stateUpdate.lastPrompt = session.lastPrompt;
+            }
+            
+            messageToSend = stateUpdate as ServerMessage;
+            // Only send for one session per broadcast
             break;
           }
         } catch {
@@ -87,6 +101,7 @@ class SessionState {
           lastActivity: new Date(),
           cwd: payload.cwd,
           promptHistory: [],
+          lastQuestions: [],
         });
         console.log("Claude Code session connected");
         break;
@@ -115,6 +130,15 @@ class SessionState {
         if (payload.tool_name && USER_INPUT_TOOLS.includes(payload.tool_name)) {
           toolSession.status = "waiting_for_input";
           toolSession.waitingForInputSince = new Date();
+          // Detect and store questions when Claude asks
+          const questions = detectQuestions(
+            payload.tool_name,
+            payload.tool_input,
+            payload.assistant_response
+          );
+          if (questions.length > 0) {
+            toolSession.lastQuestions = questions;
+          }
         } else if (toolSession.status === "waiting_for_input") {
           // If waiting for input, only reset after 500ms (to ignore immediate tool calls like Edit)
           const elapsed = Date.now() - (toolSession.waitingForInputSince?.getTime() ?? 0);
@@ -172,6 +196,7 @@ class SessionState {
         lastActivity: new Date(),
         cwd,
         promptHistory: [],
+        lastQuestions: [],
       });
       console.log("Claude Code session connected");
     }

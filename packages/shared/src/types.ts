@@ -33,6 +33,7 @@ export interface Session {
   promptHistory: PromptHistoryEntry[];
   lastPrompt?: string;
   lastOutput?: string;
+  lastQuestions?: string[];
 }
 
 // Prompt suggestion
@@ -49,6 +50,8 @@ export type ServerMessage =
       working: number;
       waitingForInput: number;
       suggestions?: PromptSuggestion[];
+      questions?: string[];
+      lastPrompt?: string;
       sessionId?: string;
     }
   | { type: "pong" };
