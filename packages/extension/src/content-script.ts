@@ -4,6 +4,11 @@ const MODAL_ID = "claude-blocker-modal";
 const TOAST_ID = "claude-blocker-toast";
 const DEFAULT_DOMAINS = ["x.com", "youtube.com"];
 
+// Prompt suggestion
+interface PromptSuggestion {
+  text: string;
+}
+
 // State shape from service worker
 interface PublicState {
   serverConnected: boolean;
@@ -12,6 +17,8 @@ interface PublicState {
   waitingForInput: number;
   blocked: boolean;
   bypassActive: boolean;
+  suggestions?: PromptSuggestion[];
+  sessionId?: string;
 }
 
 // Track current state so we can re-render if modal gets removed
@@ -114,6 +121,11 @@ function createModal(): void {
     });
   }
 
+  // Add suggestions container placeholder
+  const suggestionsContainer = document.createElement("div");
+  suggestionsContainer.id = "suggestions-container";
+  shadow.appendChild(suggestionsContainer);
+
   // Mount to documentElement (html) instead of body - more resilient to React hydration
   document.documentElement.appendChild(container);
 }
@@ -181,6 +193,64 @@ function setDotColor(dot: HTMLElement, color: "green" | "red" | "gray"): void {
   dot.style.cssText = `width:8px;height:8px;border-radius:50%;flex-shrink:0;${colors[color]}`;
 }
 
+function renderSuggestions(
+  suggestions: PromptSuggestion[],
+  sessionId: string
+): void {
+  const shadow = getShadow();
+  if (!shadow) return;
+
+  const container = shadow.getElementById("suggestions-container");
+  if (!container) return;
+
+  // Clear previous content
+  container.innerHTML = "";
+
+  if (suggestions.length === 0) {
+    return;
+  }
+
+  container.style.cssText =
+    "margin-top:24px;display:flex;flex-direction:column;gap:12px;";
+
+  suggestions.forEach((suggestion, index) => {
+    const btn = document.createElement("button");
+    btn.style.cssText =
+      "all:initial;width:100%;padding:12px 16px;background:#2a2a2a;border:1px solid #444;border-radius:8px;color:#aaa;font-family:Arial,Helvetica,sans-serif;font-size:13px;cursor:pointer;transition:all 0.2s;text-align:left;line-height:1.4;";
+    btn.textContent = `${index + 1}. ${suggestion.text}`;
+
+    btn.addEventListener("mouseenter", () => {
+      btn.style.background = "#333";
+      btn.style.borderColor = "#555";
+      btn.style.color = "#fff";
+    });
+
+    btn.addEventListener("mouseleave", () => {
+      btn.style.background = "#2a2a2a";
+      btn.style.borderColor = "#444";
+      btn.style.color = "#aaa";
+    });
+
+    btn.addEventListener("click", () => {
+      // Send selected prompt to service worker
+      chrome.runtime.sendMessage(
+        {
+          type: "PROMPT_SELECTED",
+          sessionId,
+          prompt: suggestion.text,
+        },
+        (response) => {
+          if (response?.success) {
+            removeModal();
+          }
+        }
+      );
+    });
+
+    container.appendChild(btn);
+  });
+}
+
 function renderState(state: PublicState): void {
   const shadow = getShadow();
   if (!shadow) return;
@@ -205,7 +275,14 @@ function renderState(state: PublicState): void {
     message.textContent = "Your job finished!";
     setDotColor(dot, "green");
     status.textContent = `${state.sessions} session${state.sessions > 1 ? "s" : ""} idle`;
-    hint.textContent = "Type a prompt in Claude Code to unblock";
+    hint.textContent = state.suggestions && state.suggestions.length > 0
+      ? "Select a suggestion or type a new prompt in Claude Code"
+      : "Type a prompt in Claude Code to unblock";
+  }
+
+  // Render suggestions if available
+  if (state.suggestions && state.suggestions.length > 0 && state.sessionId) {
+    renderSuggestions(state.suggestions, state.sessionId);
   }
 }
 

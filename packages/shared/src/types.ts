@@ -6,28 +6,58 @@ export interface HookPayload {
     | "PreToolUse"
     | "Stop"
     | "SessionStart"
-    | "SessionEnd";
+    | "SessionEnd"
+    | "PromptEnhancement";
   tool_name?: string;
   tool_input?: Record<string, unknown>;
   cwd?: string;
   transcript_path?: string;
+  user_message?: string;
+  assistant_response?: string;
+}
+
+// Prompt history entry
+export interface PromptHistoryEntry {
+  prompt: string;
+  output: string;
+  timestamp: Date;
 }
 
 // Session state tracked by server
 export interface Session {
   id: string;
-  status: "idle" | "working";
+  status: "idle" | "working" | "waiting_for_input";
   lastActivity: Date;
+  waitingForInputSince?: Date;
   cwd?: string;
+  promptHistory: PromptHistoryEntry[];
+  lastPrompt?: string;
+  lastOutput?: string;
+}
+
+// Prompt suggestion
+export interface PromptSuggestion {
+  text: string;
 }
 
 // WebSocket messages from server to extension
 export type ServerMessage =
-  | { type: "state"; blocked: boolean; sessions: number; working: number }
+  | {
+      type: "state";
+      blocked: boolean;
+      sessions: number;
+      working: number;
+      waitingForInput: number;
+      suggestions?: PromptSuggestion[];
+      sessionId?: string;
+    }
   | { type: "pong" };
 
 // WebSocket messages from extension to server
-export type ClientMessage = { type: "ping" } | { type: "subscribe" };
+export type ClientMessage =
+  | { type: "ping" }
+  | { type: "subscribe" }
+  | { type: "prompt_selected"; sessionId: string; prompt: string };
 
 // Extension storage schema
 export interface ExtensionState {

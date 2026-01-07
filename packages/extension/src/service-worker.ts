@@ -166,6 +166,23 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     return true;
   }
 
+  if (message.type === "PROMPT_SELECTED") {
+    // Send the selected prompt to the server
+    if (websocket?.readyState === WebSocket.OPEN) {
+      websocket.send(
+        JSON.stringify({
+          type: "prompt_selected",
+          sessionId: message.sessionId,
+          prompt: message.prompt,
+        })
+      );
+      sendResponse({ success: true });
+    } else {
+      sendResponse({ success: false, reason: "Server not connected" });
+    }
+    return true;
+  }
+
   return false;
 });
 

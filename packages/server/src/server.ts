@@ -39,6 +39,30 @@ export function startServer(port: number = DEFAULT_PORT): void {
       return;
     }
 
+    // Endpoint for Claude Code to retrieve the selected prompt
+    if (req.method === "GET" && url.pathname.startsWith("/prompt/")) {
+      const sessionId = url.pathname.split("/").pop();
+      const prompt = state.getSelectedPrompt(sessionId || "");
+      if (prompt) {
+        sendJson(res, { prompt, sessionId });
+      } else {
+        sendJson(res, { prompt: null }, 204);
+      }
+      return;
+    }
+
+    // Enhancement context endpoint - returns context for prompt enhancement
+    if (req.method === "GET" && url.pathname.startsWith("/enhancement/")) {
+      const sessionId = url.pathname.split("/").pop();
+      const enhancement = state.getEnhancementContext(sessionId || "");
+      if (enhancement) {
+        sendJson(res, enhancement);
+      } else {
+        sendJson(res, { lastOutput: null, history: [] }, 204);
+      }
+      return;
+    }
+
     // Hook endpoint - receives notifications from Claude Code
     if (req.method === "POST" && url.pathname === "/hook") {
       try {
@@ -51,6 +75,25 @@ export function startServer(port: number = DEFAULT_PORT): void {
         }
 
         state.handleHook(payload);
+        sendJson(res, { ok: true });
+      } catch {
+        sendJson(res, { error: "Invalid JSON" }, 400);
+      }
+      return;
+    }
+
+    // Prompt endpoint - receives selected prompt from extension
+    if (req.method === "POST" && url.pathname === "/prompt") {
+      try {
+        const body = await parseBody(req);
+        const payload = JSON.parse(body) as { sessionId: string; prompt: string };
+
+        if (!payload.sessionId || !payload.prompt) {
+          sendJson(res, { error: "Invalid payload" }, 400);
+          return;
+        }
+
+        state.handlePromptSelected(payload.sessionId, payload.prompt);
         sendJson(res, { ok: true });
       } catch {
         sendJson(res, { error: "Invalid JSON" }, 400);
@@ -81,6 +124,10 @@ export function startServer(port: number = DEFAULT_PORT): void {
 
         if (message.type === "ping") {
           ws.send(JSON.stringify({ type: "pong" }));
+        }
+
+        if (message.type === "prompt_selected") {
+          state.handlePromptSelected(message.sessionId, message.prompt);
         }
       } catch {
         // Ignore invalid messages
